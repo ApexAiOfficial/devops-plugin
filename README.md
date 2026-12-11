@@ -16,10 +16,10 @@ Context Protocol (MCP), read-only: what the engine saw, what it decided, what it
 | | Status today |
 |---|---|
 | **Source** | Public on GitHub, under the Apache License 2.0 |
-| **Version** | `1.0.0-release.1`, the plugin for the engine's release `1.0.0` ([versioning](#versioning-and-compatibility)) |
-| **Releases** | The engine's release `1.0.0` (2026-11-22), released privately by ApexAi for read-only monitoring, after the release candidates `1.0.0rc1` to `1.0.0rc3`. This repository has no Git tag or GitHub release: a plugin version is the value in its manifests |
+| **Version** | `1.1.0-release.1`, the plugin for the engine's release `1.1.0` ([versioning](#versioning-and-compatibility)) |
+| **Releases** | The engine's release `1.1.0` (2026-12-11), released privately by ApexAi, after `1.0.0` (2026-11-22) and the release candidates `1.0.0rc1` to `1.0.0rc3`. This repository has no Git tag or GitHub release: a plugin version is the value in its manifests |
 | **Distribution** | This repository's own Claude Code plugin marketplace only. Not published to PyPI, npm, Anthropic's official plugin directory or the MCP Registry |
-| **Needs** | An installation of ApexAi's build of the proprietary DevOps engine at exactly version `1.0.0`, with the build digest in [`pin.json`](plugins/apexai-ops/pin.json), on the same machine, in an environment ApexAi operates. The engine is not in this repository and is not distributed |
+| **Needs** | An installation of ApexAi's build of the proprietary DevOps engine at exactly version `1.1.0`, with the build digest in [`pin.json`](plugins/apexai-ops/pin.json), on the same machine, in an environment ApexAi operates. The engine is not in this repository and is not distributed |
 | **Hosted service** | None. ApexAi hosts no endpoint for this plugin, and it uses no ApexAi account, key or URL |
 | **Product** | DevOps is not publicly offered yet. Its status is on the [DevOps page](https://apexaiofficial.com/devops); ApexAi's developer kits are listed in [ApexSDK](https://apexaiofficial.com/apexsdk) |
 
@@ -435,10 +435,10 @@ the plugin promises.
 - **Plugin version.** The plugin's version is the pinned engine version in SemVer form plus a
   plugin revision: engine `1.0.0.dev12` gave plugin `1.0.0-dev.12.<revision>`, a release candidate
   `1.0.0rc1` gave `1.0.0-rc.1.<revision>`, a release `1.0.0` gives `1.0.0-release.<revision>`, and the
-  current version is `1.0.0-release.1`. Each plugin
+  current version is `1.1.0-release.1`. Each plugin
   change raises the revision. CI checks that the
   marketplace and plugin manifests carry one version and that it extends the pinned engine version.
-- **Release.** The plugin follows the engine's first release, `1.0.0`, for read-only monitoring. A
+- **Release.** The plugin follows the engine's release `1.1.0`, after its first release `1.0.0`. A
   later plugin or engine version can still change the tool surface, settings and error codes, and
   each change raises the plugin's version.
 - **Engine.** Each plugin version runs exactly one engine build: the version and the build digest in
