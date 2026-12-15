@@ -21,7 +21,7 @@ proprietary and runs only in environments ApexAi operates; it is not distributed
 | `OPS_CONTROL_STATE_PATH` | The control store the server reads (required for every read; unset, `ops_status` answers `store_not_configured`) |
 | `OPS_EVIDENCE_DIR` | The evidence directory, for evidence packets (optional) |
 | `APEXAI_OPS_PYTHON` | The Python 3.11 or 3.12 that has the engine installed (default: `python3`) |
-| `OPS_PROFILE` | `production` (default): only the pinned, verified installation runs. `development`: an engine installed on the interpreter's path, unverified, for ApexAi's engine developers only |
+| `OPS_PROFILE` | `production` (default): only the pinned, verified installation runs. `development`: whatever engine the interpreter imports, unverified; not for use outside ApexAi |
 
 ## What the server exposes
 

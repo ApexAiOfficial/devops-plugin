@@ -29,14 +29,14 @@ the file instead, use a table:
 
 ```toml
 [mcp_servers.apexai_ops.env]
-OPS_CONTROL_STATE_PATH = "/var/lib/apexai-ops/control.sqlite"
-APEXAI_OPS_PYTHON = "/opt/apexai-ops/venv/bin/python"
+OPS_CONTROL_STATE_PATH = "/path/to/control-store"
+APEXAI_OPS_PYTHON = "/path/to/engine-python"
 ```
 
 Or add it from a shell:
 
 ```bash
-codex mcp add apexai_ops --env OPS_CONTROL_STATE_PATH=/var/lib/apexai-ops/control.sqlite -- /path/to/devops-plugin/plugins/apexai-ops/bin/ops-mcp
+codex mcp add apexai_ops --env OPS_CONTROL_STATE_PATH=/path/to/control-store -- /path/to/devops-plugin/plugins/apexai-ops/bin/ops-mcp
 ```
 
 In the ChatGPT desktop app, the same server appears under **Settings > MCP servers**, where a
@@ -66,7 +66,7 @@ python3 -I plugins/apexai-ops/bin/ops_mcp_http.py --init-token ~/.config/apexai-
 ```
 
 ```bash
-OPS_CONTROL_STATE_PATH=/var/lib/apexai-ops/control.sqlite python3 -I plugins/apexai-ops/bin/ops_mcp_http.py --token-file ~/.config/apexai-ops/mcp-http.token
+OPS_CONTROL_STATE_PATH=/path/to/control-store python3 -I plugins/apexai-ops/bin/ops_mcp_http.py --token-file ~/.config/apexai-ops/mcp-http.token
 ```
 
 What it enforces, whatever is in front of it:

@@ -16,8 +16,8 @@ Context Protocol (MCP), read-only: what the engine saw, what it decided, what it
 | | Status today |
 |---|---|
 | **Source** | Public on GitHub, under the Apache License 2.0 |
-| **Version** | `1.1.0-release.1`, the plugin for the engine's release `1.1.0` ([versioning](#versioning-and-compatibility)) |
-| **Releases** | The engine's release `1.1.0` (2026-12-11), released privately by ApexAi, after `1.0.0` (2026-11-22) and the release candidates `1.0.0rc1` to `1.0.0rc3`. This repository has no Git tag or GitHub release: a plugin version is the value in its manifests |
+| **Version** | `1.1.0-release.2`, the plugin for the engine's release `1.1.0` ([versioning](#versioning-and-compatibility)) |
+| **Releases** | The engine's release `1.1.0`, operated by ApexAi. This repository has no Git tag or GitHub release: a plugin version is the value in its manifests |
 | **Distribution** | This repository's own Claude Code plugin marketplace only. Not published to PyPI, npm, Anthropic's official plugin directory or the MCP Registry |
 | **Needs** | An installation of ApexAi's build of the proprietary DevOps engine at exactly version `1.1.0`, with the build digest in [`pin.json`](plugins/apexai-ops/pin.json), on the same machine, in an environment ApexAi operates. The engine is not in this repository and is not distributed |
 | **Hosted service** | None. ApexAi hosts no endpoint for this plugin, and it uses no ApexAi account, key or URL |
@@ -93,7 +93,7 @@ record:
 | Operating system | `bash` on Linux or macOS; on Windows, WSL. CI runs on Ubuntu only |
 | Python | 3.11 or 3.12, the versions the engine supports. The launcher refuses anything older than 3.11 |
 | DevOps engine | An ApexAi-operated installation of the `apexai-ops` distribution at exactly the version in [`pin.json`](plugins/apexai-ops/pin.json) ([step 2](#2-check-the-engine-installation)). The engine is not distributed |
-| Control store | The engine's SQLite control store, readable by your account |
+| Control store | The engine's control store, readable by your account |
 | Evidence directory | Optional, to read evidence packets |
 | Network | None for stdio use: nothing in this repository opens an outbound connection |
 
@@ -104,8 +104,8 @@ On a machine where ApexAi operates the engine ([step 2](#2-check-the-engine-inst
 ```bash
 claude plugin marketplace add ApexAiOfficial/devops-plugin
 claude plugin install apexai-ops@devops-plugin
-export OPS_CONTROL_STATE_PATH=/var/lib/apexai-ops/control.sqlite
-export APEXAI_OPS_PYTHON=/opt/apexai-ops/venv/bin/python
+export OPS_CONTROL_STATE_PATH=/path/to/control-store
+export APEXAI_OPS_PYTHON=/path/to/engine-python
 claude mcp list    # the plugin:apexai-ops:ops line ends in "Connected"
 ```
 
@@ -145,11 +145,11 @@ maintains it there, and does not distribute, license or sell it. No public packa
 it, so a package with its name on a public index is not ApexAi's.
 
 On such a machine, check the installation with the same verification the launcher runs before every
-start (`/opt/apexai-ops/venv/bin/python` stands for the Python that has the engine):
+start (`/path/to/engine-python` stands for the Python that has the engine):
 
 ```bash
 plugin_dir="$(claude plugin list --json | python3 -c 'import json, sys; print(next(p["installPath"] for p in json.load(sys.stdin) if p["id"] == "apexai-ops@devops-plugin"))')"
-/opt/apexai-ops/venv/bin/python -I "$plugin_dir/bin/verify_pin.py" "$plugin_dir/pin.json" && echo verified
+/path/to/engine-python -I "$plugin_dir/bin/verify_pin.py" "$plugin_dir/pin.json" && echo verified
 ```
 
 It prints `verified` (the `echo`) when the pinned distribution is installed at its exact version,
@@ -168,15 +168,15 @@ The server reads its settings from the environment Claude Code starts in.
 | `OPS_CONTROL_STATE_PATH` | For every read | The control store to read. Unset or empty, every read answers `store_not_configured` |
 | `OPS_EVIDENCE_DIR` | No | The evidence directory, for evidence packets |
 | `APEXAI_OPS_PYTHON` | No | The Python that has the engine installed. Default: `python3`, then `python`, on `PATH` |
-| `OPS_PROFILE` | No | `production` (the default) runs only the pinned, verified installation. `development` skips verification and is for ApexAi's engine developers only ([Security](#security-and-privacy)) |
+| `OPS_PROFILE` | No | `production` (the default) runs only the pinned, verified installation. `development` skips verification and is not for use outside ApexAi ([Security](#security-and-privacy)) |
 
 Set them in the shell you start `claude` from, or in `~/.claude/settings.json`:
 
 ```json
 {
   "env": {
-    "OPS_CONTROL_STATE_PATH": "/var/lib/apexai-ops/control.sqlite",
-    "APEXAI_OPS_PYTHON": "/opt/apexai-ops/venv/bin/python"
+    "OPS_CONTROL_STATE_PATH": "/path/to/control-store",
+    "APEXAI_OPS_PYTHON": "/path/to/engine-python"
   }
 }
 ```
@@ -284,7 +284,7 @@ clone of this repository:
 python3 -I plugins/apexai-ops/bin/ops_mcp_http.py --init-token ~/.config/apexai-ops/mcp-http.token
 
 # Run it, with the engine's settings in its environment
-OPS_CONTROL_STATE_PATH=/var/lib/apexai-ops/control.sqlite APEXAI_OPS_PYTHON=/opt/apexai-ops/venv/bin/python \
+OPS_CONTROL_STATE_PATH=/path/to/control-store APEXAI_OPS_PYTHON=/path/to/engine-python \
   python3 -I plugins/apexai-ops/bin/ops_mcp_http.py --token-file ~/.config/apexai-ops/mcp-http.token
 ```
 
@@ -414,9 +414,8 @@ ApexAi in the environments it operates; no public index carries it
 
 ### The development profile
 
-`OPS_PROFILE=development` skips every check above. It runs whatever engine the chosen Python can
-import, or an engine source checkout around the plugin, unverified. It exists for ApexAi's engine
-developers only: do not set it anywhere else.
+`OPS_PROFILE=development` skips every check above: it runs whatever engine the chosen Python can
+import, unverified. It is not for use outside ApexAi: do not set it.
 
 ### The HTTP bridge
 
@@ -433,12 +432,11 @@ the plugin promises.
 ## Versioning and compatibility
 
 - **Plugin version.** The plugin's version is the pinned engine version in SemVer form plus a
-  plugin revision: engine `1.0.0.dev12` gave plugin `1.0.0-dev.12.<revision>`, a release candidate
-  `1.0.0rc1` gave `1.0.0-rc.1.<revision>`, a release `1.0.0` gives `1.0.0-release.<revision>`, and the
-  current version is `1.1.0-release.1`. Each plugin
+  plugin revision: a release `1.1.0` gives `1.1.0-release.<revision>`, and the current version is
+  `1.1.0-release.2`. Each plugin
   change raises the revision. CI checks that the
   marketplace and plugin manifests carry one version and that it extends the pinned engine version.
-- **Release.** The plugin follows the engine's release `1.1.0`, after its first release `1.0.0`. A
+- **Release.** The plugin follows the engine's release `1.1.0`. A
   later plugin or engine version can still change the tool surface, settings and error codes, and
   each change raises the plugin's version.
 - **Engine.** Each plugin version runs exactly one engine build: the version and the build digest in

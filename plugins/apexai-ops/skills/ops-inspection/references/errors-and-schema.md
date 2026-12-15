@@ -20,13 +20,13 @@ A failed tool call returns `{"error": {"code", "message", "detail"}}` with
 
 ## Reading an older store
 
-Migration is the host operator's act (`apexai-ops-migrate`). The inspector
+Migration is the host operator's act. The inspector
 never migrates, and Claude should not suggest running it. A schema-14 store
 is read in place:
 
 - `ops_status` answers with `migration_required: true` and names, under
   `unavailable`, the counters schema 14 does not maintain.
-- The unresolved total is counted on 14's own index. `ops_escalated_work`
+- The unresolved total is counted directly, not from a counter. `ops_escalated_work`
   gives `total_at_least`, a lower bound, instead of an exact `total`.
 - The work lists and attention answer in 14's own order, under cursors that
   never cross the migration.
@@ -36,9 +36,8 @@ is read in place:
 
 The server reads the host's `OPS_*` environment:
 
-- `OPS_CONTROL_STATE_PATH`: the SQLite control store;
-- `OPS_EVIDENCE_DIR`: the evidence root;
-- or the full host configuration, when `OPS_OWNER_IDS` is present.
+- `OPS_CONTROL_STATE_PATH`: the control store;
+- `OPS_EVIDENCE_DIR`: the evidence root.
 
 A missing store is reported by `ops_status` as `store.available: false`, not
 by a failed server start. So check `ops_status` first. The engine refuses to
