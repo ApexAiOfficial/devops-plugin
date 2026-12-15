@@ -6,15 +6,13 @@
 # verified, the package files equal to the pinned build digest and the
 # package resolved only from those files, run isolated
 # (python -I: no PYTHONPATH, no user site). Anything else refuses (exit 2).
-# Development (OPS_PROFILE=development) keeps the old resolution order:
-#   1. an already-installed `apexai_ops` on the interpreter's path;
-#   2. the checkout this plugin lives in (plugins/apexai-ops -> ../../src).
+# Development (OPS_PROFILE=development): whatever engine the chosen Python
+# can already import, unverified; nothing around the plugin is ever used.
 # Nothing but MCP protocol goes to stdout; diagnostics go to stderr.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 plugin_root="$(cd "$here/.." && pwd)"
-checkout_src="$(cd "$plugin_root/../.." 2>/dev/null && pwd)/src"
 
 python_bin="${APEXAI_OPS_PYTHON:-}"
 if [ -z "$python_bin" ]; then
@@ -52,12 +50,8 @@ case "${OPS_PROFILE:-production}" in
 esac
 
 if ! "$python_bin" -c "import apexai_ops" >/dev/null 2>&1; then
-  if [ -d "$checkout_src/apexai_ops" ]; then
-    export PYTHONPATH="$checkout_src${PYTHONPATH:+:$PYTHONPATH}"
-  else
-    echo "apexai-ops mcp: OPS_PROFILE=development needs apexai_ops importable from $python_bin, or the engine's source checkout around the plugin; neither was found" >&2
-    exit 2
-  fi
+  echo "apexai-ops mcp: OPS_PROFILE=development needs the engine importable from $python_bin" >&2
+  exit 2
 fi
 
 exec "$python_bin" -m apexai_ops.mcp "$@"
