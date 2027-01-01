@@ -14,6 +14,29 @@ allowed-tools:
   - mcp__plugin_apexai-ops_ops__ops_get_work
   - mcp__plugin_apexai-ops_ops__ops_get_effect
   - mcp__plugin_apexai-ops_ops__ops_get_evidence
+disallowed-tools:
+  - Agent
+  - Artifact
+  - Bash
+  - CodeHost
+  - CronCreate
+  - Edit
+  - EnterWorktree
+  - ExitWorktree
+  - Monitor
+  - NotebookEdit
+  - PowerShell
+  - PushNotification
+  - RemoteTrigger
+  - REPL
+  - ScheduleWakeup
+  - SendMessage
+  - SendUserFile
+  - ShareOnboardingGuide
+  - WebFetch
+  - WebSearch
+  - Workflow
+  - Write
 ---
 
 Triage the ApexAi DevOps control plane using only the `ops_*` MCP tools. Do not

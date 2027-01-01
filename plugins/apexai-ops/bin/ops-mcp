@@ -31,10 +31,22 @@ if ! command -v "$python_bin" >/dev/null 2>&1; then
   echo "apexai-ops mcp: APEXAI_OPS_PYTHON is not an executable Python: $python_bin" >&2
   exit 2
 fi
-if ! "$python_bin" -c 'import sys; sys.exit(sys.version_info < (3, 11))' >/dev/null 2>&1; then
-  echo "apexai-ops mcp: the engine needs Python 3.11 or later; $python_bin is older (set APEXAI_OPS_PYTHON)" >&2
-  exit 2
-fi
+# Isolated (-I), so nothing on PYTHONPATH or in a user site runs before the
+# verification; and read from what it prints, because a program that is not
+# Python can exit 0 as well.
+version="$("$python_bin" -I -c 'import sys; print("ok" if sys.version_info >= (3, 11) else "old")' 2>/dev/null)" || version=""
+case "$version" in
+  ok)
+    ;;
+  old)
+    echo "apexai-ops mcp: the engine needs Python 3.11 or later; $python_bin is older (set APEXAI_OPS_PYTHON)" >&2
+    exit 2
+    ;;
+  *)
+    echo "apexai-ops mcp: $python_bin does not run as Python 3 (set APEXAI_OPS_PYTHON to the engine's Python)" >&2
+    exit 2
+    ;;
+esac
 
 case "${OPS_PROFILE:-production}" in
   production)

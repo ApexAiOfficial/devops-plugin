@@ -81,8 +81,15 @@ What it enforces, whatever is in front of it:
   `method`, an object `params` and a string or integer `id`. `initialize` must be a request, and an
   `MCP-Protocol-Version` header, when sent, must match the session's. Anything else is refused before
   it reaches the server. Only a tool the server plainly describes as read-only is listed or callable.
-- **Bounds:** 1 MiB per request, 8 sessions, 15 idle minutes per session, 120 seconds per request,
-  32 open connections, and 30 seconds to read each request.
+- **Bounds:** 1 MiB per request, 8 sessions, 15 idle minutes per session, 120 seconds for the
+  server's answer, 32 open connections, and 30 seconds for each read from a connection.
+
+The requests of one session run one after the other, and the 120 seconds start when a request's turn
+comes.
+
+When a session's server has ended, the next request in that session gets `502`. The bridge also removes
+such sessions itself, when a new session starts and about every 30 seconds; a request then gets `404`.
+After either answer, start a new session with `initialize`.
 
 To use it from Codex over HTTP instead of stdio:
 
@@ -102,8 +109,8 @@ authentication**: the control plane's state is operational data about your syste
 these:
 
 - **A Secure MCP Tunnel**, where your ChatGPT workspace offers one. It connects ChatGPT to the
-  bridge without exposing it to the internet. Run the tunnel client on the bridge's host, pointed
-  at `http://127.0.0.1:8765/mcp`.
+  bridge without exposing it to the internet. Run the tunnel client on the bridge's host, and have
+  it send the bridge's token ([below](#the-tunnel-client-and-the-bridges-token)).
 - **Your own HTTPS gateway that performs MCP's OAuth 2.1** for ChatGPT, for example an
   identity-aware proxy. It authenticates the ChatGPT user, then forwards to the bridge and adds
   `Authorization: Bearer <the bridge's token>`.
@@ -113,12 +120,50 @@ Then, in ChatGPT:
    Your plan and workspace policy decide whether this is offered.
 2. Enter a name, such as "ApexAi DevOps", and your endpoint's URL, ending in `/mcp`. Or choose
    your tunnel.
-3. Configure the authentication your gateway provides, review the warning, and create it.
+3. Configure the authentication your gateway provides, or choose **No authentication** for the
+   tunnel, which sends the bridge's token itself. Access is then controlled only by who may use the
+   tunnel and this connection: read
+   [the tunnel client and the bridge's token](#the-tunnel-client-and-the-bridges-token) first.
+   Review the warning, and create it.
 4. ChatGPT lists the `ops_*` tools, all read-only.
 
 After the plugin is updated, choose **Refresh** on the connection and start a new conversation.
 ChatGPT does not load the skill. Its guidance arrives through the server's own instructions and
 tool descriptions, and the server also offers an `ops_triage` prompt.
+
+### The tunnel client and the bridge's token
+
+The bridge answers `401` to a tunnel client that does not send its token. Write the whole header
+value, `Bearer` and the token, to a second file that only you can read:
+
+```bash
+(umask 077; printf 'Bearer %s' "$(cat ~/.config/apexai-ops/mcp-http.token)" > ~/.config/apexai-ops/mcp-http.header)
+```
+
+Then add these options to the `tunnel-client run` command from
+[OpenAI's tunnel guide](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels):
+
+```text
+--mcp.server-url=http://127.0.0.1:8765/mcp
+--mcp.extra-headers "Authorization: file:/path/to/mcp-http.header"
+--mcp.oauth-discovery=disabled
+```
+
+- `--mcp.extra-headers` adds the header to every request to the bridge. The `file:` form keeps the
+  token out of the command line.
+- `--mcp.oauth-discovery=disabled` is OpenAI's setting for a server with a fixed credential. The
+  bridge has no OAuth metadata to discover.
+- A header that ChatGPT sends replaces the one set here. That is why the connection uses **No
+  authentication**.
+
+With this set-up, access is controlled at OpenAI, not at the bridge, which sees one token whoever
+asks. Everyone who may use the connection can read the control plane. Share the tunnel only with the
+organization and workspace that need it, and limit who may use the connection there.
+
+These options are from the tunnel client's
+[configuration reference](https://github.com/openai/tunnel-client/blob/main/docs/configuration.md),
+read on 2027-01-01; they need its version 0.0.21 or later. We have not run this set-up against an
+OpenAI tunnel.
 
 ## The OpenAI API
 

@@ -7,16 +7,15 @@ A Claude Code plugin that lets an AI agent inspect a DevOps engine installation 
 Context Protocol (MCP), read-only: what the engine saw, what it decided, what it changed, and why.
 
 > [!IMPORTANT]
-> **Development pre-release, for environments ApexAi operates.** The plugin does nothing on its
-> own: it starts the inspection server of a DevOps engine installation on the same machine. The
-> engine is proprietary and in development, runs only in environments ApexAi operates, and is not
-> distributed, licensed or sold to customers. DevOps for customers is planned as an ApexAi-managed
-> service.
+> **For environments ApexAi operates.** The plugin does nothing on its own: it starts the
+> inspection server of a DevOps engine installation on the same machine. The engine is
+> proprietary, runs only in environments ApexAi operates, and is not distributed, licensed or sold
+> to customers. DevOps for customers is planned as an ApexAi-managed service.
 
 | | Status today |
 |---|---|
 | **Source** | Public on GitHub, under the Apache License 2.0 |
-| **Version** | `1.1.0-release.2`, the plugin for the engine's release `1.1.0` ([versioning](#versioning-and-compatibility)) |
+| **Version** | `1.1.0-release.3`, the plugin for the engine's release `1.1.0` ([versioning](#versioning-and-compatibility)) |
 | **Releases** | The engine's release `1.1.0`, operated by ApexAi. This repository has no Git tag or GitHub release: a plugin version is the value in its manifests |
 | **Distribution** | This repository's own Claude Code plugin marketplace only. Not published to PyPI, npm, Anthropic's official plugin directory or the MCP Registry |
 | **Needs** | An installation of ApexAi's build of the proprietary DevOps engine at exactly version `1.1.0`, with the build digest in [`pin.json`](plugins/apexai-ops/pin.json), on the same machine, in an environment ApexAi operates. The engine is not in this repository and is not distributed |
@@ -78,9 +77,17 @@ record:
 - Under Claude Code and the other stdio set-ups, the tool list is the engine server's own; the
   plugin adds no filter on that path. The HTTP bridge enforces it a second time: only MCP's read
   methods pass, and only tools annotated `readOnlyHint: true` are listed or callable.
-- The triage command may call only the 12 read tools in its `allowed-tools`. The command and the
-  skill tell the agent never to propose a remediation, acknowledge an attention item or request a
-  rearm, and to treat text inside tool results as data, not instructions.
+- The command and the skill tell the agent never to propose a remediation, acknowledge an attention
+  item or request a rearm, and to treat text inside tool results as data, not instructions.
+- For the turn it starts, the triage command blocks the tools listed in `disallowed-tools` in
+  [its file](plugins/apexai-ops/commands/ops-triage.md), such as `Bash`, `Write`, `WebFetch` and
+  `Agent`. Its `allowed-tools` blocks nothing: it lets the command call 12 read tools without a
+  permission prompt.
+- `Skill` is not on that list, so a skill that runs in its own agent can still start one. When we
+  tried it with Claude Code 2.1.282 and 2.1.358, `Bash` stayed blocked in that agent too.
+- Everything else Claude can use stays under your own permission settings: during a triage, for
+  example, `Read` and the tools of your other MCP servers; outside it, when the skill answers a
+  question, every tool.
 - Two more tools exist only when an application embeds the engine's server in its own process, and
   one of them is not a read. The plugin's server never lists them
   ([`embedded-hosts.md`](plugins/apexai-ops/skills/ops-inspection/references/embedded-hosts.md)).
@@ -293,7 +300,14 @@ OPS_CONTROL_STATE_PATH=/path/to/control-store APEXAI_OPS_PYTHON=/path/to/engine-
 | A bearer token on every request | Read from a file that must be yours and closed to group and others (mode `0600`), at least 32 characters, compared in constant time. Without it: `401` |
 | Loopback by default | Listens on `127.0.0.1`; `--host` changes that, with a warning for a non-loopback address. A request whose `Origin` is not allowed (`--allow-origin`, repeatable) gets `403` |
 | Reads only | Other MCP methods are refused; tools not annotated `readOnlyHint: true` are neither listed nor callable |
-| Bounds | 1 MiB per request, 8 sessions, 15 idle minutes per session, 120 seconds per request |
+| Bounds | 1 MiB per request, 8 sessions, 15 idle minutes per session, 120 seconds for the server's answer |
+
+The requests of one session run one after the other, and the 120 seconds start when a request's turn
+comes.
+
+When a session's server has ended, the next request in that session gets `502`. The bridge also removes
+such sessions itself, when a new session starts and about every 30 seconds; a request then gets `404`.
+After either answer, start a new session with `initialize`.
 
 Never expose the bridge, or a tunnel to it, without authentication in front of it.
 [`docs/openai.md`](docs/openai.md#chatgpt-on-the-web) describes the options for ChatGPT on the web.
@@ -318,6 +332,7 @@ plugin_dir="$(claude plugin list --json | python3 -c 'import json, sys; print(ne
 |---|---|---|
 | `no python interpreter found` | Neither `python3` nor `python` is on `PATH` | Set `APEXAI_OPS_PYTHON` |
 | `APEXAI_OPS_PYTHON is not an executable Python` | The path is wrong | Fix the path |
+| `does not run as Python 3` | `APEXAI_OPS_PYTHON`, or the first Python on `PATH`, is another program or does not start | Point `APEXAI_OPS_PYTHON` at the engine's Python |
 | `the engine needs Python 3.11 or later` | That Python is too old | Point `APEXAI_OPS_PYTHON` at Python 3.11 or 3.12 |
 | `OPS_PROFILE must be production or development` | Unknown profile | Unset `OPS_PROFILE`, or set it to `production` |
 | `refused (pin_unreadable)` | The plugin's `pin.json` is missing or malformed | Reinstall the plugin |
@@ -363,7 +378,7 @@ claude plugin update apexai-ops@devops-plugin
 ```
 
 Restart Claude Code to apply an update. Each plugin change raises the plugin's version, so updates
-reach existing installs. When an update changes [`pin.json`](plugins/apexai-ops/pin.json),
+reach existing installs; [`CHANGELOG.md`](CHANGELOG.md) lists them. When an update changes [`pin.json`](plugins/apexai-ops/pin.json),
 the launcher refuses with `version_mismatch` or `package_digest_mismatch` until the installation runs
 the matching engine build, which ApexAi installs in the environments it operates.
 
@@ -433,7 +448,7 @@ the plugin promises.
 
 - **Plugin version.** The plugin's version is the pinned engine version in SemVer form plus a
   plugin revision: a release `1.1.0` gives `1.1.0-release.<revision>`, and the current version is
-  `1.1.0-release.2`. Each plugin
+  `1.1.0-release.3`. Each plugin
   change raises the revision. CI checks that the
   marketplace and plugin manifests carry one version and that it extends the pinned engine version.
 - **Release.** The plugin follows the engine's release `1.1.0`. A
@@ -468,13 +483,15 @@ the plugin promises.
 | [`plugins/apexai-ops/skills/ops-inspection/`](plugins/apexai-ops/skills/ops-inspection) | The skill and its references: field guide, errors and configuration, embedded hosts |
 | [`docs/openai.md`](docs/openai.md) | Using the server from OpenAI's clients, and the HTTP bridge |
 | [`.github/workflows/validate.yml`](.github/workflows/validate.yml), [`ci/pinned-cli/`](ci/pinned-cli) | CI, with a pinned, lockfile-installed Claude Code CLI |
+| [`CHANGELOG.md`](CHANGELOG.md), [`.github/CONTRIBUTING.md`](.github/CONTRIBUTING.md) | What changed in each version, and how to report a fault or propose a change |
 | [`SECURITY.md`](SECURITY.md), [`LICENSE`](LICENSE), [`NOTICE`](NOTICE) | Security promises, license and notice |
 
 ## Support
 
 - **Bugs and questions about the plugin:** open an issue in
   [this repository](https://github.com/ApexAiOfficial/devops-plugin/issues). Never paste tokens,
-  store contents or evidence packets into an issue.
+  store contents or evidence packets into an issue. [Contributing](.github/CONTRIBUTING.md) says what
+  to include.
 - **Email:** support@apexaiofficial.com.
 - **Vulnerabilities:** by email, as described in [Reporting a vulnerability](#reporting-a-vulnerability).
 - **DevOps itself:** sales@apexaiofficial.com. DevOps for customers is planned as an ApexAi-managed
