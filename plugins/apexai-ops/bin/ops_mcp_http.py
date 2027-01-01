@@ -22,6 +22,9 @@ It is deliberately narrow:
   Anything else is refused before it reaches the server, and the server's own tool list is read
   defensively: a tool it does not describe as read-only, in the shape the protocol gives, is
   neither listed nor callable.
+- **Honest about its server**: a request to a session whose process has ended is answered 502 and
+  the session dropped; one that nobody asks is removed when a session starts, or within half a
+  minute, and is then unknown (404). A tool list is remembered only when the server really gave one.
 
 Usage::
 
@@ -59,6 +62,9 @@ IDLE_SECONDS = 900
 REQUEST_SECONDS = 120
 SOCKET_SECONDS = 30
 INTERNAL_PREFIX = "bridge-"
+# Why a request has no answer from the server: the HTTP status and the JSON-RPC error's message.
+TIMED_OUT = (504, "the server did not answer in time")
+NO_TOOL_LIST = (502, "the server did not list its tools; try again")
 READ_METHODS = frozenset(
     {
         "initialize",
@@ -80,28 +86,48 @@ def _log(message: str) -> None:
     print(f"apexai-ops mcp-http: {message}", file=sys.stderr, flush=True)
 
 
+class Refused(Exception):
+    """A start that cannot succeed, in one line that names no path: it may be pasted in a report."""
+
+
+def _why(failed: Exception) -> str:
+    """The system's own words for an error, without the path its text carries."""
+
+    return (failed.strerror if isinstance(failed, OSError) else None) or type(failed).__name__
+
+
 def read_token(path: Path) -> str:
     """The bearer token, refused unless the file is this account's own and private."""
 
-    info = os.lstat(path)
-    if not stat.S_ISREG(info.st_mode):
-        raise SystemExit(f"apexai-ops mcp-http: {path} is not a regular file")
-    if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o077:
-        raise SystemExit(f"apexai-ops mcp-http: {path} must be yours and mode 0600")
-    token = path.read_text(encoding="utf-8").strip()
+    try:
+        info = os.lstat(path)
+        if not stat.S_ISREG(info.st_mode):
+            raise Refused("the --token-file is not a regular file")
+        if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o077:
+            raise Refused("the --token-file must be yours and mode 0600")
+        token = path.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError) as failed:
+        raise Refused(f"cannot read the --token-file: {_why(failed)}") from failed
     if len(token) < 32:
-        raise SystemExit(f"apexai-ops mcp-http: the token in {path} is shorter than 32 characters")
+        raise Refused("the token in the --token-file is shorter than 32 characters")
     return token
 
 
 def init_token(path: Path) -> None:
     """Create a new random token file, mode 0600; never overwrite one."""
 
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write(secrets.token_urlsafe(32) + "\n")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(secrets.token_urlsafe(32) + "\n")
+    except OSError as failed:
+        raise Refused(f"cannot create the --init-token file: {_why(failed)}") from failed
     _log(f"created {path} (mode 0600); give its contents to your client or gateway")
+
+
+class ServerEnded(Exception):
+    """The session's ``ops-mcp`` process has ended: it reads or answers nothing any more."""
 
 
 class Session:
@@ -121,12 +147,20 @@ class Session:
         self._internal_tag = f"{INTERNAL_PREFIX}{secrets.token_hex(8)}-"
 
     def send(self, message: Message) -> None:
+        """Write one message; ``ServerEnded`` when nothing reads it any more."""
+
         assert self.process.stdin is not None
-        self.process.stdin.write(json.dumps(message).encode() + b"\n")
-        self.process.stdin.flush()
+        try:
+            self.process.stdin.write(json.dumps(message).encode() + b"\n")
+            self.process.stdin.flush()
+        except OSError as failed:
+            raise ServerEnded from failed
 
     def answer(self, request_id: object, deadline: float) -> Message | None:
-        """The child's response to ``request_id``; other lines (its notifications) are dropped."""
+        """The child's response to ``request_id``; other lines (its notifications) are dropped.
+
+        ``None`` when the deadline passes first; ``ServerEnded`` at the end of the child's output.
+        """
 
         assert self.process.stdout is not None
         while True:
@@ -150,16 +184,27 @@ class Session:
                 return None
             chunk = os.read(self.process.stdout.fileno(), 65536)
             if not chunk:
-                return None
+                raise ServerEnded
             self._buffer += chunk
 
-    def request(self, message: Message, timeout: float) -> Message | None:
+    def request(self, message: Message, deadline: float) -> Message | None:
         self.send(message)
-        return self.answer(message["id"], time.monotonic() + timeout)
+        return self.answer(message["id"], deadline)
 
-    def ensure_tool_list(self, timeout: float) -> None:
+    def learn_tools(self, reply: Message) -> bool:
+        """Remember a ``tools/list`` reply's read-only tools, only when it holds a tool list."""
+
+        result = reply.get("result")
+        if not isinstance(result, dict) or not isinstance(result.get("tools"), list):
+            return False
+        self.read_only_tools = {tool["name"] for tool in read_only_tools(reply)}
+        return True
+
+    def ensure_tool_list(self, deadline: float) -> tuple[int, str] | None:
+        """Ask for the tool list unless it is known; the status and reason if it stays unknown."""
+
         if self.read_only_tools is not None:
-            return
+            return None
         self._internal += 1
         reply = self.request(
             {
@@ -167,9 +212,11 @@ class Session:
                 "id": f"{self._internal_tag}{self._internal}",
                 "method": "tools/list",
             },
-            timeout,
+            deadline,
         )
-        self.read_only_tools = {tool["name"] for tool in read_only_tools(reply)}
+        if reply is None:
+            return TIMED_OUT
+        return None if self.learn_tools(reply) else NO_TOOL_LIST
 
     def close(self) -> None:
         if self.process.poll() is None:
@@ -284,11 +331,27 @@ class Bridge(ThreadingHTTPServer):
             time.sleep(30)
             now = time.monotonic()
             with self.sessions_lock:
-                idle = [k for k, s in self.sessions.items() if now - s.used > IDLE_SECONDS]
-                for key in idle:
-                    self.sessions.pop(key).close()
-            for _ in idle:
+                self.forget_ended()
+                keys = [k for k, s in self.sessions.items() if now - s.used > IDLE_SECONDS]
+                idle = [self.sessions.pop(key) for key in keys]
+            # Outside the lock: a process slow to end holds up no other session.
+            for session in idle:
+                session.close()
                 _log("closed an idle session")
+
+    def forget_ended(self) -> None:
+        """Remove every session whose process has ended; the caller holds ``sessions_lock``."""
+
+        for key in [k for k, s in self.sessions.items() if s.process.poll() is not None]:
+            del self.sessions[key]
+            _log("removed a session whose server had ended")
+
+    def drop(self, key: str, session: Session) -> None:
+        """Forget a session that is of no more use, and end its process."""
+
+        with self.sessions_lock:
+            self.sessions.pop(key, None)
+        session.close()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -409,55 +472,75 @@ class Handler(BaseHTTPRequestHandler):
                 400, _error(request_id, -32600, "MCP-Protocol-Version is not this session's")
             )
             return
-        with session.lock:
-            session.used = time.monotonic()
-            if request_id is None:
-                session.send(message)
-                self._reply(202)
-                return
-            self._relay(session, message)
+        try:
+            with session.lock:
+                session.used = time.monotonic()
+                if request_id is None:
+                    session.send(message)
+                    status, answer = 202, None
+                else:
+                    status, answer = self._relay(session, message)
+        except ServerEnded:
+            self.server.drop(key, session)
+            _log("dropped a session whose server had ended")
+            status = 502
+            answer = _error(request_id, -32603, "the server has ended; initialize a new session")
+        self._reply(status, answer)
 
     def _initialize(self, message: Message) -> None:
+        not_started = _error(message.get("id"), -32603, "the server did not start")
         with self.server.sessions_lock:
+            self.server.forget_ended()
             if len(self.server.sessions) >= MAX_SESSIONS:
                 self._reply(503, {"error": "too many sessions"})
                 return
             key = secrets.token_urlsafe(24)
-            session = Session(self.server.command)
+            try:
+                session = Session(self.server.command)
+            except OSError as failed:  # the launcher is missing or may not be run
+                _log(f"could not start the server: {_why(failed)}")
+                self._reply(502, not_started)
+                return
             self.server.sessions[key] = session
-        with session.lock:
-            reply = session.request(message, REQUEST_SECONDS)
-        if reply is None:
-            with self.server.sessions_lock:
-                self.server.sessions.pop(key, None)
-            session.close()
-            self._reply(502, _error(message.get("id"), -32603, "the server did not start"))
+        try:
+            with session.lock:
+                reply = session.request(message, time.monotonic() + REQUEST_SECONDS)
+        except ServerEnded:
+            reply = None
+        if reply is None or "result" not in reply:  # not started, or it refused: no session
+            self.server.drop(key, session)
+            if reply is None:
+                self._reply(502, not_started)
+            else:
+                self._reply(200, reply)
             return
-        result = reply.get("result")
+        result = reply["result"]
         version = result.get("protocolVersion") if isinstance(result, dict) else None
         session.protocol_version = version if isinstance(version, str) else None
         self._reply(200, reply, {"Mcp-Session-Id": key})
 
-    def _relay(self, session: Session, message: Message) -> None:
+    def _relay(self, session: Session, message: Message) -> tuple[int, Message]:
+        """The status and body that answer a request; a tool list it needs shares its time bound."""
+
         request_id, method = message["id"], message["method"]
+        deadline = time.monotonic() + REQUEST_SECONDS
         if method == "tools/call":
-            session.ensure_tool_list(REQUEST_SECONDS)
+            unknown = session.ensure_tool_list(deadline)
+            if unknown is not None:
+                status, reason = unknown
+                return status, _error(request_id, -32603, reason)
             name = message.get("params", {}).get("name")
             if not isinstance(name, str) or name not in (session.read_only_tools or set()):
-                self._reply(
-                    200, _error(request_id, -32602, f"tool {name!r} is not a read-only tool")
-                )
-                return
-        reply = session.request(message, REQUEST_SECONDS)
+                return 200, _error(request_id, -32602, f"tool {name!r} is not a read-only tool")
+        reply = session.request(message, deadline)
         if reply is None:
-            self._reply(504, _error(request_id, -32603, "the server did not answer in time"))
-            return
+            status, reason = TIMED_OUT
+            return status, _error(request_id, -32603, reason)
         if method == "tools/list" and "result" in reply:
-            tools = read_only_tools(reply)
+            session.learn_tools(reply)
             result = reply["result"] if isinstance(reply["result"], dict) else {}
-            reply["result"] = {**result, "tools": tools}
-            session.read_only_tools = {tool["name"] for tool in tools}
-        self._reply(200, reply)
+            reply["result"] = {**result, "tools": read_only_tools(reply)}
+        return 200, reply
 
 
 def _loopback(host: str) -> bool:
@@ -468,6 +551,14 @@ def _loopback(host: str) -> bool:
 
 
 def main(argv: list[str] | None = None) -> int:
+    try:
+        return _run(argv)
+    except Refused as refused:
+        _log(str(refused))
+        return 2  # as argparse ends a wrong command line
+
+
+def _run(argv: list[str] | None) -> int:
     parser = argparse.ArgumentParser(
         prog="ops_mcp_http.py", description="The read-only ops MCP server over Streamable HTTP."
     )
@@ -487,7 +578,10 @@ def main(argv: list[str] | None = None) -> int:
     token = read_token(args.token_file)
     if not _loopback(args.host):
         _log(f"listening on {args.host}, not loopback: put TLS and access control in front of it")
-    bridge = Bridge((args.host, args.port), token, set(args.allow_origin), [str(LAUNCHER)])
+    try:
+        bridge = Bridge((args.host, args.port), token, set(args.allow_origin), [str(LAUNCHER)])
+    except (OSError, OverflowError) as failed:  # an address in use, or no such port
+        raise Refused(f"cannot listen on {args.host}:{args.port}: {_why(failed)}") from failed
     threading.Thread(target=bridge.reap, daemon=True).start()
     _log(f"serving http://{args.host}:{bridge.server_address[1]}{PATH}")
     try:
